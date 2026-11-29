@@ -1,6 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Self = @This();
+pub const piece_len = std.math.pow(usize, 2, 14);
 
 pub const MessageTag = enum(u8) {
     choke,
@@ -21,8 +22,8 @@ pub const Message = union(MessageTag) {
     not_interested,
     have,
     bitfield: []u8,
-    request,
-    piece,
+    request: struct { index: u32, begin: u32, length: u32 },
+    piece: struct { index: u32, begin: u32, block: []u8 },
     cancel,
 };
 
@@ -55,14 +56,19 @@ pub fn receiveMessage(reader: *Io.Reader, comptime tag: MessageTag) !@FieldType(
 
     const result: Message = r: switch (received_tag) {
         .bitfield => break :r .{ .bitfield = try reader.take(len) },
+        .piece => {
+            const index = try reader.takeInt(u32, .big);
+            const begin = try reader.takeInt(u32, .big);
+            const block = try reader.take(piece_len);
+            break :r .{ .piece = .{ .index = index, .begin = begin, .block = block } };
+        },
         .unchoke => break :r .unchoke,
         .choke => break :r .choke,
         .interested => break :r .interested,
         .not_interested => break :r .not_interested,
         .have => break :r .have,
-        .request => break :r .request,
-        .piece => break :r .piece,
         .cancel => break :r .cancel,
+        .request => unreachable,
     };
 
     return @field(result, @tagName(tag));
@@ -70,13 +76,16 @@ pub fn receiveMessage(reader: *Io.Reader, comptime tag: MessageTag) !@FieldType(
 
 pub fn sendMessage(writer: *Io.Writer, msg: Message) !void {
     switch (msg) {
-        .interested => {
-            try writer.writeInt(u32, 1, .big);
-            try writer.splatByteAll(@backingInt(msg), 2);
+        .request => |req| {
+            try writer.writeInt(u32, 12, .big);
+            try writer.writeByte(@backingInt(Message.request));
+            try writer.writeInt(u32, req.index, .big);
+            try writer.writeInt(u32, req.begin, .big);
+            try writer.writeInt(u32, req.length, .big);
         },
         else => {
-            try writer.writeInt(u32, 0, .big);
-            try writer.writeByte(@backingInt(msg));
+            try writer.writeInt(u32, 1, .big);
+            try writer.splatByteAll(@backingInt(msg), 2);
         },
     }
     try writer.flush();

@@ -8,9 +8,8 @@ pub const BitTorrent = struct {
     announce: []const u8,
     info: BitInfo,
 
-    pub fn readFile(allocator: std.mem.Allocator, io: std.Io, file: []const u8) !Self {
-        const bencodeFile = try std.Io.Dir.cwd().readFileAlloc(io, file, allocator, .unlimited);
-        const torrent = try Bencode.decode(allocator, BitTorrent, bencodeFile);
+    pub fn fromBencode(allocator: std.mem.Allocator, bencode: []const u8) !Self {
+        const torrent = try Bencode.decode(allocator, BitTorrent, bencode);
 
         if (torrent.info.pieces.len % 20 != 0) return error.invalidPieces;
         return torrent;
@@ -45,6 +44,7 @@ pub const BitTorrent = struct {
         const url = try allocator.print(
             \\{s}?peer_id={s}&left={d}&port=6881&downloaded=0&uploaded=0&compact=1&info_hash={s}
         , .{ self.announce, peer_id, self.info.length, hash_writer.written() });
+        defer allocator.free(url);
 
         _ = try client.fetch(.{
             .location = .{ .url = url },
@@ -69,7 +69,14 @@ pub const BitTorrent = struct {
     }
 };
 pub const BitInfo = struct { length: u32, name: []const u8, @"piece length": u32, pieces: []const u8 };
-pub const TrackerResponse = struct { peers: []IpAddress, interval: u32 };
+pub const TrackerResponse = struct {
+    peers: []IpAddress,
+    interval: u32,
+
+    pub fn deinit(self: *const @This(), gpa: std.mem.Allocator) void {
+        gpa.free(self.peers);
+    }
+};
 
 fn isUnreserved(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '-' or c == '.' or c == '_' or c == '~' or c == '&' or c == '=' or c == '/' or c == ':' or c == '?';

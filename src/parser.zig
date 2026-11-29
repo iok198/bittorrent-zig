@@ -31,49 +31,53 @@ pub const Expr = union(enum) {
         return std.mem.order(u8, left.key_ptr.*, right.key_ptr.*);
     }
 
-    pub fn toString(self: *const Self, allocator: std.mem.Allocator, newline: bool) ![]u8 {
-        var result: std.ArrayList(u8) = .empty;
+    pub fn write(self: *const Self, writer: *std.Io.Writer, allocator: std.mem.Allocator, newline: bool) !void {
         const nl = if (newline) "\n" else "";
 
         switch (self.*) {
-            .int => |num| try result.print(allocator, "{d}{s}", .{ num, nl }),
+            .int => |num| try writer.print("{d}{s}", .{ num, nl }),
             .string => |str| {
                 if (std.unicode.utf8ValidateSlice(str)) {
-                    try result.print(allocator, "\"{s}\"{s}", .{ str, nl });
+                    try writer.print("\"{s}\"{s}", .{ str, nl });
                 } else {
-                    try result.print(allocator, "\"invalid UTF-8 string\"", .{});
+                    try writer.print("\"invalid UTF-8 string\"", .{});
                 }
             },
             .list => |list| {
-                try result.print(allocator, "[", .{});
+                try writer.writeByte('[');
                 for (list, 0..) |item, i| {
                     if (i == 0) {
-                        try result.print(allocator, "{s}", .{try item.toString(allocator, false)});
+                        try item.write(writer, allocator, false);
                     } else {
-                        try result.print(allocator, ",{s}", .{try item.toString(allocator, false)});
+                        try writer.writeByte(',');
+                        try item.write(writer, allocator, false);
                     }
                 }
-                try result.print(allocator, "]{s}", .{nl});
+                try writer.print("]{s}", .{nl});
             },
             .dict => |dict| {
-                try result.print(allocator, "{{", .{});
+                try writer.writeByte('{');
                 var dictIter = dict.iterator();
                 var entries: std.PriorityQueue(entryType, void, sortEntry) = .initContext({});
+                defer entries.deinit(allocator);
                 while (dictIter.next()) |entry| try entries.push(allocator, entry);
                 var entryIter = entries.iterator();
                 var i: u32 = 0;
                 while (entryIter.next()) |entry| : (i += 1) {
                     if (i == 0) {
-                        try result.print(allocator, "\"{s}\":{s}", .{ entry.key_ptr.*, try entry.value_ptr.toString(allocator, false) });
+                        try writer.print("\"{s}\":", .{entry.key_ptr.*});
+                        try entry.value_ptr.write(writer, allocator, false);
                     } else {
-                        try result.print(allocator, ",\"{s}\":{s}", .{ entry.key_ptr.*, try entry.value_ptr.toString(allocator, false) });
+                        try writer.writeByte(',');
+                        try writer.print("\"{s}\":", .{entry.key_ptr.*});
+                        try entry.value_ptr.write(writer, allocator, false);
                     }
                 }
-                try result.print(allocator, "}}{s}", .{nl});
+                try writer.print("}}{s}", .{nl});
             },
         }
 
-        return result.toOwnedSlice(allocator);
+        try writer.flush();
     }
 };
 pub const ParseError = error{ NullRootValue, MultipleRootValues, InvalidToken, UnendedList, UnendedDict } || Tokenizer.TokenizerError || std.mem.Allocator.Error;
