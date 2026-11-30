@@ -79,35 +79,87 @@ pub fn main(init: std.process.Init) !void {
         try stdout.interface.print("Peer ID: {x}\n", .{peer_id});
     } else if (eql(u8, "download_piece", command)) {
         _ = argsIter.next();
-        _ = argsIter.next();
-        const torrentFile = argsIter.next() orelse return error.InvalidArgLength;
-        _ = argsIter.next();
-        var r_buffer: [1024]u8 = undefined;
-        var w_buffer: [1024]u8 = undefined;
-        const bencode = try std.Io.Dir.cwd().readFileAlloc(io, torrentFile, gpa, .unlimited);
+        const piece_file = argsIter.next() orelse return error.InvalidArgLength;
+        const torrent_file = argsIter.next() orelse return error.InvalidArgLength;
+        const piece_index = try std.fmt.parseInt(u32, argsIter.next() orelse return error.InvalidArgLength, 10);
+        var r_buffer: [1 << 14]u8 = undefined;
+        var w_buffer: [1 << 14]u8 = undefined;
+        const bencode = try std.Io.Dir.cwd().readFileAlloc(io, torrent_file, gpa, .unlimited);
         defer gpa.free(bencode);
 
         const torrent = try BitTorrent.fromBencode(gpa, bencode);
         const tracker_resp = try torrent.getPeers(gpa, io);
         defer tracker_resp.deinit(gpa);
-        const connection = try tracker_resp.peers[0].connect(io, .{ .mode = .stream, .protocol = .tcp });
-        defer connection.close(io);
-        var reader = connection.reader(io, &r_buffer);
-        var writer = connection.writer(io, &w_buffer);
-        try downloadPiece(&reader.interface, &writer.interface, &torrent);
+        const connections = c: {
+            var connections = try gpa.alloc(Io.net.Stream, tracker_resp.peers.len);
+            for (tracker_resp.peers, 0..) |address, i| {
+                connections[i] = try address.connect(io, .{ .mode = .stream, .protocol = .tcp });
+            }
+            break :c connections;
+        };
+        defer {
+            for (connections) |connection| connection.close(io);
+            gpa.free(connections);
+        }
+        var group = Io.Group.init;
+        for (connections) |*connection| group.async(io, runGroup, .{ io, connection, &torrent });
+        try group.await(io);
+
+        const piece_len = @min(torrent.info.@"piece length", torrent.info.length - (piece_index * torrent.info.@"piece length"));
+        var piece = try gpa.alloc(u8, piece_len);
+        defer gpa.free(piece);
+        var i: u32 = 0;
+        conn: for (
+            connections,
+        ) |connection| {
+            var reader = connection.reader(io, &r_buffer);
+            var writer = connection.writer(io, &w_buffer);
+
+            while (i < piece_len) {
+                const len = @min(Peer.BLOCK_LEN, piece_len - i);
+                try Peer.sendMessage(&writer.interface, .{ .request = .{ .begin = i, .index = piece_index, .length = len } });
+                const msg = Peer.receiveMessage(&reader.interface, .piece) catch continue :conn;
+
+                if (msg.block.len != len) {
+                    std.debug.print("Received unusual block length: {d}\n", .{msg.block.len});
+                }
+
+                std.debug.print("Received chunk\n", .{});
+                @memcpy(piece[msg.begin..][0..len], msg.block);
+                i += len;
+            }
+        }
+        std.debug.print("Received piece\n", .{});
+        var piece_hash: [20]u8 = undefined;
+        var hash_writer = Io.Writer.Hashing(std.crypto.hash.Sha1).init(&w_buffer);
+        try hash_writer.writer.writeAll(piece);
+        hash_writer.hasher.final(&piece_hash);
+        std.debug.assert(eql(u8, &piece_hash, &torrent.pieces()[piece_index]));
+        const file = try std.Io.Dir.cwd().createFile(io, piece_file, .{});
+        defer file.close(io);
+        var file_writer = file.writer(io, &w_buffer);
+        try file_writer.interface.writeAll(piece);
+        try file_writer.interface.flush();
     } else {
         return error.InvalidCommand;
     }
 }
 
-fn download(connection: *std.http.Client.Connection, torrent: *const BitTorrent) Io.Cancelable!void {
-    downloadPiece(connection, torrent) catch |err| {
-        std.debug.print("Error downloading: {}\n", .{err});
+fn runGroup(io: Io, stream: *Io.net.Stream, torrent: *const BitTorrent) Io.Cancelable!void {
+    setUpPeer(io, stream, torrent) catch |err| {
+        std.debug.print("Error: {}\n", .{err});
         return error.Canceled;
     };
 }
 
-fn downloadPiece(reader: *Io.Reader, writer: *Io.Writer, torrent: *const BitTorrent) !void {
+fn setUpPeer(io: Io, stream: *Io.net.Stream, torrent: *const BitTorrent) !void {
+    var r_buffer: [1 << 14]u8 = undefined;
+    var w_buffer: [1 << 14]u8 = undefined;
+    var connection_reader = stream.reader(io, &r_buffer);
+    const reader = &connection_reader.interface;
+    var connection_writer = stream.writer(io, &w_buffer);
+    const writer = &connection_writer.interface;
+
     const info_hash = try torrent.infoHash();
     try Peer.sendHandshake(writer, info_hash);
     const peer_id = try Peer.receiveHandshake(reader, info_hash);
@@ -118,8 +170,4 @@ fn downloadPiece(reader: *Io.Reader, writer: *Io.Writer, torrent: *const BitTorr
     std.debug.print("Sent interested\n", .{});
     try Peer.receiveMessage(reader, .unchoke);
     std.debug.print("Received unchoke\n", .{});
-    try Peer.sendMessage(writer, .{ .request = .{ .begin = 0, .index = 0, .length = Peer.piece_len } });
-    std.debug.print("Sent request\n", .{});
-    const piece = try Peer.receiveMessage(reader, .piece);
-    std.debug.print("Received piece: {any}\n", .{piece});
 }

@@ -1,7 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Self = @This();
-pub const piece_len = std.math.pow(usize, 2, 14);
+pub const BLOCK_LEN = 1 << 14;
 
 pub const MessageTag = enum(u8) {
     choke,
@@ -14,7 +14,6 @@ pub const MessageTag = enum(u8) {
     piece,
     cancel,
 };
-
 pub const Message = union(MessageTag) {
     choke,
     unchoke,
@@ -39,7 +38,7 @@ pub fn sendHandshake(writer: *Io.Writer, hash: [20]u8) !void {
 pub fn receiveHandshake(reader: *Io.Reader, info_hash: [20]u8) ![20]u8 {
     if (try reader.takeByte() != 19) return error.BadResponse;
     if (!std.mem.eql(u8, "BitTorrent protocol", try reader.take(19))) return error.BadResponse;
-    _ = try reader.take(8);
+    try reader.discardAll(8);
     if (!std.mem.eql(u8, &info_hash, try reader.take(20))) return error.BadResponse;
 
     const peer_id = try reader.takeArray(20);
@@ -47,37 +46,45 @@ pub fn receiveHandshake(reader: *Io.Reader, info_hash: [20]u8) ![20]u8 {
 }
 
 pub fn receiveMessage(reader: *Io.Reader, comptime tag: MessageTag) !@FieldType(Message, @tagName(tag)) {
-    const len = try reader.takeInt(u32, .big) - 1;
+    const msg = try receiveMessageEnum(reader, tag);
+    return @field(msg, @tagName(tag));
+}
+
+pub fn receiveMessageEnum(reader: *Io.Reader, comptime tag: MessageTag) !Message {
+    const len = l: switch (try reader.takeInt(u32, .big)) {
+        0 => continue :l try reader.takeInt(u32, .big),
+        else => |num| break :l num,
+    };
+    // std.debug.print("len: {d}\n", .{len});
+
     const received_tag = try reader.takeEnum(MessageTag, .big);
     if (received_tag != tag) {
         std.debug.print("Unexpected tag: {t}\n", .{received_tag});
         return error.UnexpectedMessage;
     }
 
-    const result: Message = r: switch (received_tag) {
-        .bitfield => break :r .{ .bitfield = try reader.take(len) },
+    switch (received_tag) {
+        .bitfield => return .{ .bitfield = try reader.take(len - 1) },
         .piece => {
             const index = try reader.takeInt(u32, .big);
             const begin = try reader.takeInt(u32, .big);
-            const block = try reader.take(piece_len);
-            break :r .{ .piece = .{ .index = index, .begin = begin, .block = block } };
+            const block = try reader.take(len - 9);
+            return .{ .piece = .{ .index = index, .begin = begin, .block = block } };
         },
-        .unchoke => break :r .unchoke,
-        .choke => break :r .choke,
-        .interested => break :r .interested,
-        .not_interested => break :r .not_interested,
-        .have => break :r .have,
-        .cancel => break :r .cancel,
+        .unchoke => return .unchoke,
+        .choke => return .choke,
+        .interested => return .interested,
+        .not_interested => return .not_interested,
+        .have => return .have,
+        .cancel => return .cancel,
         .request => unreachable,
-    };
-
-    return @field(result, @tagName(tag));
+    }
 }
 
 pub fn sendMessage(writer: *Io.Writer, msg: Message) !void {
     switch (msg) {
         .request => |req| {
-            try writer.writeInt(u32, 12, .big);
+            try writer.writeInt(u32, 13, .big);
             try writer.writeByte(@backingInt(Message.request));
             try writer.writeInt(u32, req.index, .big);
             try writer.writeInt(u32, req.begin, .big);
@@ -85,7 +92,7 @@ pub fn sendMessage(writer: *Io.Writer, msg: Message) !void {
         },
         else => {
             try writer.writeInt(u32, 1, .big);
-            try writer.splatByteAll(@backingInt(msg), 2);
+            try writer.writeByte(@backingInt(msg));
         },
     }
     try writer.flush();
