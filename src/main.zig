@@ -106,11 +106,16 @@ pub fn main(init: std.process.Init) !void {
 
         const piece_len, const requests = try torrent.pieceChunks(gpa, piece_index);
         defer gpa.free(requests);
-        var iter = Iterator{ .items = requests, .index = 0, .mutex = .init };
+        var requests_buffer: []Peer.Request = try gpa.alloc(Peer.Request, requests.len);
+        defer gpa.free(requests_buffer);
+        var queue = Io.Queue(Peer.Request).init(requests_buffer[0..]);
+        defer queue.close(io);
+        try queue.putAll(io, requests);
+
         var piece = try gpa.alloc(u8, piece_len);
         defer gpa.free(piece);
         var downloadGroup = Io.Group.init;
-        for (connections) |*connection| downloadGroup.async(io, runDownloads, .{ io, connection, &iter, &piece });
+        for (connections) |*connection| downloadGroup.async(io, runDownloads, .{ io, connection, &queue, &piece });
         try downloadGroup.await(io);
 
         std.debug.print("Received piece\n", .{});
@@ -170,27 +175,39 @@ const Iterator = struct {
     }
 };
 
-fn runDownloads(io: Io, stream: *Io.net.Stream, iter: *Iterator, final_buffer: *[]u8) Io.Cancelable!void {
-    downloadChunks(io, stream, iter, final_buffer) catch |err| {
+fn runDownloads(io: Io, stream: *Io.net.Stream, queue: *Io.Queue(Peer.Request), final_buffer: *[]u8) Io.Cancelable!void {
+    downloadChunks(io, stream, queue, final_buffer) catch |err| {
         std.debug.print("Error: {}\n", .{err});
         return error.Canceled;
     };
 }
 
-fn downloadChunks(io: Io, stream: *Io.net.Stream, iter: *Iterator, final_buffer: *[]u8) !void {
+fn downloadChunks(io: Io, stream: *Io.net.Stream, queue: *Io.Queue(Peer.Request), final_buffer: *[]u8) !void {
     var r_buffer: [1 << 14]u8 = undefined;
     var w_buffer: [1 << 14]u8 = undefined;
     var connection_reader = stream.reader(io, &r_buffer);
     const reader = &connection_reader.interface;
     var connection_writer = stream.writer(io, &w_buffer);
     const writer = &connection_writer.interface;
+    var requests_buffer: [5]Peer.Request = undefined;
 
-    while (iter.next(io)) |request| {
-        const req = request orelse return;
-        try Peer.sendMessage(writer, .{ .request = req });
-        const msg = try Peer.receiveMessage(reader, .piece);
-        @memcpy(final_buffer.*[msg.begin..][0..req.length], msg.block);
-        std.debug.print("Downloaded chunk\n", .{});
+    while (queue.get(io, requests_buffer[0..], 0)) |i| {
+        if (i == 0) break;
+
+        for (requests_buffer[0..i]) |req| {
+            Peer.sendMessage(writer, .{ .request = req }) catch |err| {
+                std.debug.print("Error sending chunk request: {}\n", .{err});
+                try queue.putOne(io, req);
+                continue;
+            };
+            const msg = Peer.receiveMessage(reader, .piece) catch |err| {
+                std.debug.print("Error receiving chunk: {}\n", .{err});
+                try queue.putOne(io, req);
+                continue;
+            };
+            @memcpy(final_buffer.*[msg.begin..][0..req.length], msg.block);
+            std.debug.print("Downloaded chunk\n", .{});
+        }
     } else |err| {
         std.debug.print("Error downloading chunk: {}\n", .{err});
         return err;
