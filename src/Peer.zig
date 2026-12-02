@@ -21,10 +21,12 @@ pub const Message = union(MessageTag) {
     not_interested,
     have,
     bitfield: []u8,
-    request: struct { index: u32, begin: u32, length: u32 },
+    request: Request,
     piece: struct { index: u32, begin: u32, block: []u8 },
     cancel,
 };
+
+pub const Request = struct { index: u32, begin: u32, length: u32 };
 
 pub fn sendHandshake(writer: *Io.Writer, hash: [20]u8) !void {
     try writer.writeByte(19);

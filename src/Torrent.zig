@@ -1,5 +1,6 @@
 const std = @import("std");
 const Bencode = @import("bencode.zig");
+const Peer = @import("Peer.zig");
 const IpAddress = std.Io.net.IpAddress;
 
 pub const BitTorrent = struct {
@@ -15,9 +16,9 @@ pub const BitTorrent = struct {
         return torrent;
     }
 
-    pub fn pieces(self: *const Self) []const [20]u8 {
-        const pieceHashes: []const [20]u8 = @ptrCast(self.info.pieces);
-        return pieceHashes;
+    pub fn pieceHashes(self: *const Self) []const [20]u8 {
+        const hashes: []const [20]u8 = @ptrCast(self.info.pieces);
+        return hashes;
     }
 
     pub fn infoHash(self: *const Self) ![20]u8 {
@@ -66,6 +67,20 @@ pub const BitTorrent = struct {
         }
 
         return .{ .peers = peers_list, .interval = resp.interval };
+    }
+
+    pub fn pieceChunks(self: *const Self, gpa: std.mem.Allocator, piece_index: u32) !struct { u32, []Peer.Request } {
+        const piece_len = @min(self.info.@"piece length", self.info.length - (piece_index * self.info.@"piece length"));
+        const block_len = (piece_len / Peer.BLOCK_LEN) + @as(u32, if (piece_len % Peer.BLOCK_LEN == 0) 0 else 1);
+        var blocks = try gpa.alloc(Peer.Request, block_len);
+
+        for (0..blocks.len) |i| {
+            const index: u32 = @intCast(i);
+            const len = @min(Peer.BLOCK_LEN, piece_len - (i * Peer.BLOCK_LEN));
+            blocks[i] = .{ .begin = index * Peer.BLOCK_LEN, .index = piece_index, .length = len };
+        }
+
+        return .{ piece_len, blocks };
     }
 };
 pub const BitInfo = struct { length: u32, name: []const u8, @"piece length": u32, pieces: []const u8 };
