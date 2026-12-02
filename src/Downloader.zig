@@ -109,7 +109,6 @@ fn downloadChunks(io: Io, stream: *Io.net.Stream, queue: *Io.Queue(Peer.Request)
                         continue;
                     };
                     @memcpy(f_buffer.*[msg.begin..][0..req.length], msg.block);
-                    std.debug.print("Downloaded chunk\n", .{});
                 }
             } else |err| {
                 std.debug.print("Error downloading chunk: {}\n", .{err});

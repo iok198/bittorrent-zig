@@ -86,6 +86,7 @@ pub fn main(init: std.process.Init) !void {
             var buffer: [1 << 14]u8 = undefined;
             var file_writer = file.writer(io, &buffer);
             try downloader.downloadPiece(gpa, io, &file_writer.interface, args.piece_index);
+            std.debug.print("Downloaded piece\n", .{});
         },
         .download => |args| {
             const bencode = try std.Io.Dir.cwd().readFileAlloc(io, args.torrent_file, gpa, .unlimited);
@@ -102,11 +103,12 @@ pub fn main(init: std.process.Init) !void {
             var buffer: [1 << 14]u8 = undefined;
             var file_writer = file.writer(io, &buffer);
 
-            for (0..torrent.pieceHashes().len) |piece_index| {
+            const pieces_len = torrent.pieceHashes().len;
+            for (0..pieces_len) |piece_index| {
                 try downloader.downloadPiece(gpa, io, &file_writer.interface, @intCast(piece_index));
-                std.debug.print("Downloaded piece: {d}\n", .{piece_index});
-                std.debug.print("---\n", .{});
+                std.debug.print("Downloaded piece {d}/{d}\n", .{ piece_index + 1, pieces_len });
             }
+            std.debug.print("Downloaded file\n", .{});
         },
     }
 }
