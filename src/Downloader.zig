@@ -79,7 +79,6 @@ pub fn downloadPiece(self: *Self, gpa: Allocator, io: Io, file_writer: *Io.Write
     for (self.connections) |*connection| downloadGroup.async(io, downloadChunks, .{ io, connection, &queue, &piece });
     try downloadGroup.await(io);
 
-    std.debug.print("Received piece\n", .{});
     var piece_hash: [20]u8 = undefined;
     var hash_buffer: [1 << 14]u8 = undefined;
     var hash_writer = Io.Writer.Hashing(std.crypto.hash.Sha1).init(&hash_buffer);

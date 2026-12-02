@@ -95,6 +95,29 @@ pub fn main(init: std.process.Init) !void {
         var buffer: [1 << 14]u8 = undefined;
         var file_writer = file.writer(io, &buffer);
         try downloader.downloadPiece(gpa, io, &file_writer.interface, piece_index);
+    } else if (eql(u8, "download", command)) {
+        _ = argsIter.next();
+        const piece_file = argsIter.next() orelse return error.InvalidArgLength;
+        const torrent_file = argsIter.next() orelse return error.InvalidArgLength;
+        const bencode = try std.Io.Dir.cwd().readFileAlloc(io, torrent_file, gpa, .unlimited);
+        defer gpa.free(bencode);
+
+        const torrent = try BitTorrent.fromBencode(gpa, bencode);
+        const tracker_resp = try torrent.getPeers(gpa, io);
+        defer tracker_resp.deinit(gpa);
+        var downloader = try Downloader.init(gpa, io, tracker_resp.peers, &torrent);
+        defer downloader.deinit(gpa, io);
+        try downloader.setupPeers(io);
+        const file = try std.Io.Dir.cwd().createFile(io, piece_file, .{});
+        defer file.close(io);
+        var buffer: [1 << 14]u8 = undefined;
+        var file_writer = file.writer(io, &buffer);
+
+        for (0..torrent.pieceHashes().len) |piece_index| {
+            try downloader.downloadPiece(gpa, io, &file_writer.interface, @intCast(piece_index));
+            std.debug.print("Downloaded piece: {d}\n", .{piece_index});
+            std.debug.print("---\n", .{});
+        }
     } else {
         return error.InvalidCommand;
     }
