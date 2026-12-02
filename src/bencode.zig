@@ -143,7 +143,6 @@ fn toStruct(allocator: std.mem.Allocator, T: type, expr: *Parser.Expr) DecodeErr
                             if (@typeInfo(field_type) == .optional) {
                                 @field(result, field_name) = null;
                             } else {
-                                // std.debug.print("Missing field: {s}\n", .{field_name});
                                 return DecodeError.missingField;
                             }
                         }
@@ -201,9 +200,14 @@ test encode {
     try testEncode("ll3:oneel3:twoee", numNums);
     const Person = struct { name: []const u8, age: u8 };
     try testEncode("d3:agei32e4:name3:bobe", Person{ .name = "bob", .age = 32 });
-    try testEncode("ld3:agei32e4:name3:bobed3:agei19e4:name4:jeffee", &[_]Person{ .{ .name = "bob", .age = 32 }, .{ .name = "jeff", .age = 19 } });
+    try testEncode("ld3:agei32e4:name3:bobed3:agei19e4:name4:jeffee", &[_]Person{
+        .{ .name = "bob", .age = 32 },
+        .{ .name = "jeff", .age = 19 },
+    });
     const Relationships = struct { friends: []const Person, enemies: []Person = &.{} };
-    try testEncode("d7:enemiesle7:friendsld3:agei32e4:name3:bobeee", Relationships{ .friends = &[_]Person{.{ .name = "bob", .age = 32 }} });
+    try testEncode("d7:enemiesle7:friendsld3:agei32e4:name3:bobeee", Relationships{
+        .friends = &[_]Person{.{ .name = "bob", .age = 32 }},
+    });
     const Spy = struct { name: []const u8, age: ?u8 };
     try testEncode("d3:agei32e4:name3:bobe", Spy{ .name = "bob", .age = 32 });
     try testEncode("d4:name3:bobe", Spy{ .name = "bob", .age = null });

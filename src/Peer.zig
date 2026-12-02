@@ -48,39 +48,37 @@ pub fn receiveHandshake(reader: *Io.Reader, info_hash: [20]u8) ![20]u8 {
 }
 
 pub fn receiveMessage(reader: *Io.Reader, comptime tag: MessageTag) !@FieldType(Message, @tagName(tag)) {
-    const msg = try receiveMessageEnum(reader, tag);
-    return @field(msg, @tagName(tag));
-}
+    const msg: Message = blk: {
+        const len = l: switch (try reader.takeInt(u32, .big)) {
+            0 => continue :l try reader.takeInt(u32, .big),
+            else => |num| break :l num,
+        };
 
-pub fn receiveMessageEnum(reader: *Io.Reader, comptime tag: MessageTag) !Message {
-    const len = l: switch (try reader.takeInt(u32, .big)) {
-        0 => continue :l try reader.takeInt(u32, .big),
-        else => |num| break :l num,
+        const received_tag = try reader.takeEnum(MessageTag, .big);
+        if (received_tag != tag) {
+            std.debug.print("Unexpected tag: {t}\n", .{received_tag});
+            return error.UnexpectedMessage;
+        }
+
+        switch (received_tag) {
+            .bitfield => break :blk .{ .bitfield = try reader.take(len - 1) },
+            .piece => {
+                const index = try reader.takeInt(u32, .big);
+                const begin = try reader.takeInt(u32, .big);
+                const block = try reader.take(len - 9);
+                break :blk .{ .piece = .{ .index = index, .begin = begin, .block = block } };
+            },
+            .unchoke => break :blk .unchoke,
+            .choke => break :blk .choke,
+            .interested => break :blk .interested,
+            .not_interested => break :blk .not_interested,
+            .have => break :blk .have,
+            .cancel => break :blk .cancel,
+            .request => unreachable,
+        }
     };
-    // std.debug.print("len: {d}\n", .{len});
 
-    const received_tag = try reader.takeEnum(MessageTag, .big);
-    if (received_tag != tag) {
-        std.debug.print("Unexpected tag: {t}\n", .{received_tag});
-        return error.UnexpectedMessage;
-    }
-
-    switch (received_tag) {
-        .bitfield => return .{ .bitfield = try reader.take(len - 1) },
-        .piece => {
-            const index = try reader.takeInt(u32, .big);
-            const begin = try reader.takeInt(u32, .big);
-            const block = try reader.take(len - 9);
-            return .{ .piece = .{ .index = index, .begin = begin, .block = block } };
-        },
-        .unchoke => return .unchoke,
-        .choke => return .choke,
-        .interested => return .interested,
-        .not_interested => return .not_interested,
-        .have => return .have,
-        .cancel => return .cancel,
-        .request => unreachable,
-    }
+    return @field(msg, @tagName(tag));
 }
 
 pub fn sendMessage(writer: *Io.Writer, msg: Message) !void {

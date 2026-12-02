@@ -47,13 +47,10 @@ fn setupPeer(self: *Self, io: Io, stream: *Io.net.Stream) Io.Cancelable!void {
             const info_hash = try torrent.infoHash();
             try Peer.sendHandshake(writer, info_hash);
             const peer_id = try Peer.receiveHandshake(reader, info_hash);
-            std.debug.print("Peer ID: {x}\n", .{peer_id});
-            const bitfield = Peer.receiveMessage(reader, .bitfield);
-            std.debug.print("Bitfield: {any}\n", .{bitfield});
+            _ = try Peer.receiveMessage(reader, .bitfield);
             try Peer.sendMessage(writer, .interested);
-            std.debug.print("Sent interested\n", .{});
             try Peer.receiveMessage(reader, .unchoke);
-            std.debug.print("Received unchoke\n", .{});
+            std.debug.print("Peer {x} is ready to download\n", .{peer_id});
         }
     }._;
 

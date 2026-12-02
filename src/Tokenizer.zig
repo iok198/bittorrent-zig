@@ -7,25 +7,6 @@ pub const Token = union(enum) {
     dict_begin,
     end,
     eof,
-
-    pub fn toString(self: *const Token, allocator: std.mem.Allocator) ![]u8 {
-        var result = std.ArrayList(u8).empty;
-        switch (self.*) {
-            .dict_begin => try result.print(allocator, "DICT_BEGIN\n", .{}),
-            .list_begin => try result.print(allocator, "LIST_BEGIN\n", .{}),
-            .end => try result.print(allocator, "END\n", .{}),
-            .int => |num| try result.print(allocator, "{d}\n", .{num}),
-            .string => |str| {
-                if (std.unicode.utf8ValidateSlice(str)) {
-                    try result.print(allocator, "\"{s}\"\n", .{str});
-                } else {
-                    try result.print(allocator, "STRING: binary\n", .{});
-                }
-            },
-            .eof => {},
-        }
-        return result.toOwnedSlice(allocator);
-    }
 };
 
 pub const TokenizerError = error{ invalidType, zeroPrefixed, negativeZero, missingColonAfterStringLength, unexpectedEOF, unendedInt };
@@ -79,8 +60,8 @@ pub fn next(self: *Self) TokenizerError!Token {
                 return .{ .int = num * sign };
             },
             '0'...'9' => {
-                var buf_len = @as(u32, 0);
-                var str_len = @as(u32, self.input[self.index] - '0');
+                var buf_len: u32 = 0;
+                var str_len: u32 = self.input[self.index] - '0';
                 self.index += 1;
 
                 while (self.index + buf_len < self.input.len and self.input[self.index + buf_len] != ':') : (buf_len += 1) {
@@ -111,7 +92,7 @@ pub fn next(self: *Self) TokenizerError!Token {
 
 fn expectTokenOutput(comptime input: []const u8, output: []const Token) !void {
     var tokenizer: Self = .init(input);
-    var index = @as(usize, 0);
+    var index: usize = 0;
     while (index < output.len) : (index += 1) {
         const expected = output[index];
         const actual = try tokenizer.next();
